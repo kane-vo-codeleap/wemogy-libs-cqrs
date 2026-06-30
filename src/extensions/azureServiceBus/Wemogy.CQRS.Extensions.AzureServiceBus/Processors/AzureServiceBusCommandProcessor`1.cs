@@ -18,6 +18,7 @@ namespace Wemogy.CQRS.Extensions.AzureServiceBus.Processors
         private readonly ScheduledCommandServiceProviders _serviceProviders;
         private readonly bool _isRawCommandMessageSupported;
         private readonly string _handleMessageActivityName;
+        private readonly int _maxDeliveryCount;
         private bool _isStarted;
 
         /// <summary>
@@ -28,11 +29,13 @@ namespace Wemogy.CQRS.Extensions.AzureServiceBus.Processors
         public AzureServiceBusCommandProcessor(
             ServiceBusProcessor serviceBusProcessor,
             IServiceCollection serviceCollection,
-            bool isRawCommandMessageSupported = false)
+            bool isRawCommandMessageSupported = false,
+            int maxDeliveryCount = 10)
         {
             _serviceBusProcessor = serviceBusProcessor;
             _serviceProviders = new ScheduledCommandServiceProviders(serviceCollection);
             _isRawCommandMessageSupported = isRawCommandMessageSupported;
+            _maxDeliveryCount = maxDeliveryCount;
             _serviceBusProcessor.ProcessMessageAsync += HandleMessageAsync;
             _serviceBusProcessor.ProcessErrorAsync += (args) =>
             {
@@ -65,6 +68,17 @@ namespace Wemogy.CQRS.Extensions.AzureServiceBus.Processors
             {
                 failure = e;
                 activity?.AddException(e);
+
+                if (arg.Message.DeliveryCount >= _maxDeliveryCount)
+                {
+                    await arg.DeadLetterMessageAsync(
+                        arg.Message,
+                        deadLetterReason: e.GetType().Name,
+                        deadLetterErrorDescription: e.Message,
+                        cancellationToken: arg.CancellationToken);
+                    return;
+                }
+
                 throw;
             }
             finally
