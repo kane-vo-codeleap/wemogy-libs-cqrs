@@ -22,10 +22,10 @@ namespace Wemogy.CQRS.Extensions.AzureServiceBus.UnitTests.Services;
 /// </summary>
 public class AzureServiceBusScheduledCommandServiceMessageIdTests
 {
-    private readonly Mock<ServiceBusSender> _sender = new();
+    private readonly Mock<ServiceBusSender> _sender = new Mock<ServiceBusSender>();
     private readonly AzureServiceBusScheduledCommandService _service;
-    private readonly List<ServiceBusMessage> _sent = new();
-    private readonly List<(ServiceBusMessage Message, DateTimeOffset EnqueueTime)> _scheduled = new();
+    private readonly List<ServiceBusMessage> _sent = new List<ServiceBusMessage>();
+    private readonly List<(ServiceBusMessage Message, DateTimeOffset EnqueueTime)> _scheduled = new List<(ServiceBusMessage Message, DateTimeOffset EnqueueTime)>();
 
     public AzureServiceBusScheduledCommandServiceMessageIdTests()
     {
@@ -109,6 +109,31 @@ public class AzureServiceBusScheduledCommandServiceMessageIdTests
 
         // Assert
         _sent.Should().ContainSingle().Which.MessageId.Should().Be(new ServiceBusMessage().MessageId);
+    }
+
+    [Fact]
+    public async Task ThrottledMessage_ShouldKeepTheThrottlingKeyAsMessageId()
+    {
+        // Arrange
+        var command = new PrintSessionIdCommand("tenant-1", "run-6");
+        var options = new ThrottleOptions<PrintSessionIdCommand>(
+            x => x.TestRunId,
+            TimeSpan.FromMinutes(5),
+            x => x.SessionId);
+        var scheduledCommand = new ScheduledCommand<PrintSessionIdCommand>(new List<CommandQueryDependency>(), command);
+
+        // Act
+        var jobId = await _service.ScheduleAsync(
+            Mock.Of<IScheduledCommandRunner<PrintSessionIdCommand>>(),
+            scheduledCommand,
+            new ScheduleOptions<PrintSessionIdCommand>(options));
+
+        // Assert: the throttle slot id stays the message id, and the message is scheduled, not sent
+        var message = _scheduled.Should().ContainSingle().Which.Message;
+        message.MessageId.Should().MatchRegex("^run-6_[0-9]+$");
+        message.SessionId.Should().Be("tenant-1");
+        _sent.Should().BeEmpty();
+        jobId.Should().Be("42");
     }
 
     [Theory]
